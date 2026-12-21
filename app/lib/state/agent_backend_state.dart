@@ -111,17 +111,14 @@ class AgentBackendChoiceController extends Notifier<String?> {
   static final Map<String, String> _initialStartups = {};
 
   /// Resolves the engine to enter on launch from per-host startup and last-used prefs.
-  @visibleForTesting
   static String? resolveInitialChoice({required String? startup, required String? lastUsed}) =>
       startup == dshStartupAgentId ? null : (startup ?? _normalizeLastUsed(lastUsed));
 
-  @visibleForTesting
   static String? _normalizeLastUsed(String? stored) =>
       (stored == null || stored.isEmpty || stored == dshStartupAgentId) ? null : stored;
 
   /// The launch engine: an explicit startup or last-used choice always wins;
   /// an untouched host enters the primary agent once it is installed.
-  @visibleForTesting
   static String? _initialEngine({
     required String? startup,
     required String? lastUsed,
