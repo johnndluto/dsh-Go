@@ -60,7 +60,7 @@ void main() {
     });
 
     test('an untouched host stays on DSH when Qwen is not installed', () async {
-      SharedPreferences.setMockInitialValues(<String, Object?>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{});
       await AgentBackendChoiceController.preload(defaultHost: host);
       expect(_container(host).read(agentBackendChoiceProvider), isNull);
     });
