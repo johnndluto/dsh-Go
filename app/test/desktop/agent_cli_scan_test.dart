@@ -1162,7 +1162,10 @@ void main() {
         expect(container.read(startupAgentProvider), 'acp:agy');
         final prefs = await SharedPreferences.getInstance();
         expect(prefs.getString(startupKey), 'acp:agy');
-        expect(prefs.getString(choiceKey), isNull);
+        // A temporary switch back to DSH is stored as a sentinel: it clears the
+        // active engine without erasing the last-used slot, so a later install
+        // of the primary agent cannot adopt it behind the user's back.
+        expect(prefs.getString(choiceKey), dshStartupAgentId);
         container.dispose();
       }
     });

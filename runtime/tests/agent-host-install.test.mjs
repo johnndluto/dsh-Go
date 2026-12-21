@@ -29,8 +29,8 @@ if (args[0] === 'config') {
   return;
 }
 if (args[0] === 'root') { console.log(path.join(root, 'global', 'node_modules')); return; }
-const packages = args.filter(arg => ['@openai/codex@', '@earendil-works/pi-coding-agent@', 'pi-acp@'].some(prefix => arg.startsWith(prefix)));
-const id = packages.some(p => p.startsWith('@openai/')) ? 'codex' : 'pi';
+const packages = args.filter(arg => ['@openai/codex@', '@earendil-works/pi-coding-agent@', 'pi-acp@', '@qwen-code/qwen-code@'].some(prefix => arg.startsWith(prefix)));
+const id = packages.some(p => p.startsWith('@openai/')) ? 'codex' : packages.some(p => p.startsWith('@qwen-code/')) ? 'qwen' : 'pi';
 if (process.env.STUBBORN) {
   process.on('SIGTERM', () => {});
   fs.writeFileSync(path.join(root, id + '.pid'), String(process.pid));
@@ -47,7 +47,7 @@ for (const spec of packages) {
   const dir = path.join(root, 'global', 'node_modules', pkg);
   fs.mkdirSync(dir, {recursive:true});
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({name:pkg,version}));
-  const command = pkg === '@openai/codex' ? 'codex' : pkg === 'pi-acp' ? 'pi-acp' : 'pi';
+  const command = pkg === '@openai/codex' ? 'codex' : pkg === 'pi-acp' ? 'pi-acp' : pkg === '@qwen-code/qwen-code' ? 'qwen' : 'pi';
   if (process.env.SKIP_COMMAND === command) continue;
   fs.writeFileSync(path.join(root, 'bin', command + (process.platform === 'win32' ? '.cmd' : '')), '', {mode:0o755});
 }
@@ -90,7 +90,7 @@ async function fixture(body, options = {}) {
             firstCodex = false;
             return new Promise(resolve => { releaseOld = resolve; enteredOld(); });
           }
-          const name = id.startsWith('acp:') ? id === 'acp:pi' ? 'pi-acp' : 'agy' : id;
+          const name = id.startsWith('acp:') ? id === 'acp:pi' ? 'pi-acp' : id === 'acp:qwen' ? 'qwen' : 'agy' : id;
           return {installed:fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name)), ...(id === 'codex' ? {version:'0.177.4'} : {})};
         },
         async open() {throw new Error('installation must not open a session');},
@@ -100,7 +100,7 @@ async function fixture(body, options = {}) {
       const diagnosticLog = createDiagnosticLog(dataRoot,{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)});
       const hub = new AgentHub({dataRoot,logger:diagnosticLog,load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
-        ACP_PRESETS:[{key:'pi',label:'Pi'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>backend('acp:'+spec.key),
+        ACP_PRESETS:[{key:'pi',label:'Pi'},{key:'agy',label:'Antigravity'},{key:'qwen',label:'Qwen Code'}],createAcpBackend:spec=>backend('acp:'+spec.key),
         useClaudeSdkModule(){},
       })});
       try {${body}} finally {await hub.dispose();await diagnosticLog.close();}
@@ -121,10 +121,11 @@ async function fixture(body, options = {}) {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-test('missing Codex and Pi advertise their fixed installation versions', async () => {
+test('missing Codex, Pi and Qwen advertise their fixed installation versions', async () => {
   const { rows } = await fixture('console.log(JSON.stringify({rows:await hub.list()}));');
   assert.equal(rows.find(row => row.id === 'codex').install.version, '0.177.4');
   assert.equal(rows.find(row => row.id === 'acp:pi').install.version, '1.10.0');
+  assert.equal(rows.find(row => row.id === 'acp:qwen').install.version, '0.30.9');
 });
 
 test('per-backend installs coalesce requests and isolate progress while refreshing detection', async () => {
@@ -150,6 +151,21 @@ test('per-backend installs coalesce requests and isolate progress while refreshi
   assert.ok(result.p.every(e => e.text !== 'package:codex'));
   assert.ok([result.a, result.b, result.p].every(events => events.at(-1).stage === 'complete'));
   assert.ok(result.after.filter(row => ['codex', 'acp:pi'].includes(row.id)).every(row => row.installed && row.install === undefined));
+});
+
+for (const bridge of [false, true]) test(`${bridge ? 'bridge' : 'host'}: Qwen installs the pinned npm-global package and detection finds the command`, async () => {
+  const result = await fixture(`
+    const stages=[];
+    const result=await hub.install('acp:qwen',event=>stages.push(event.stage));
+    console.log(JSON.stringify({result,stages,after:await hub.list()}));
+  `, { bridge });
+  assert.deepEqual(result.result, { ok: true });
+  assert.equal(result.stages.at(-1), 'complete');
+  const installs = result.calls.filter(call => call.args[0] === 'install');
+  assert.equal(installs.length, 1);
+  assert.ok(installs[0].args.includes('--global'));
+  assert.ok(installs[0].args.includes('@qwen-code/qwen-code@0.30.9'));
+  assert.equal(result.after.find(row => row.id === 'acp:qwen').installed, true);
 });
 
 for (const bridge of [false, true]) test(`${bridge ? 'bridge' : 'host'} coalesced installation output reaches the diagnostic logger once without credentials`, async () => {

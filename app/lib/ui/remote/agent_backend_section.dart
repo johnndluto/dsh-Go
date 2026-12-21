@@ -8,6 +8,7 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_install_state.dart';
 import '../../state/agent_known_state.dart';
+import '../../state/primary_agent.dart';
 import '../chat/agent/agent_mark.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
@@ -40,19 +41,29 @@ class AgentBackendSection extends ConsumerWidget {
     final hasNativeDsh = ref.watch(activeHostHasNativeDshProvider);
     final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
     final showNativeDsh = hasNativeDsh || !acpDshInstalled;
-    // Native adapters and agy always show (they explain how to get them);
-    // other ACP agents only once installed, the rest fold under 「更多」.
-    final shown = [
+    // Native adapters, agy and the primary agent always show (they explain how
+    // to get them); other ACP agents only once installed, the rest fold under 「更多」.
+    final shown = primaryAgentFirst([
       for (final b in backends)
-        if ((!showNativeDsh || b.id != acpDshBackendId) && (!b.acp || b.id == 'acp:agy' || b.installed || b.id == choice))
+        if ((!showNativeDsh || b.id != acpDshBackendId) &&
+            (!b.acp || b.id == 'acp:agy' || b.id == primaryAgentId || b.installed || b.id == choice))
           b,
-    ];
+    ], (b) => b.id);
     final installs = ref.watch(agentInstallsProvider);
+    final primaryRows = [
+      for (final backend in shown)
+        if (isPrimaryAgentId(backend.id)) _backendRow(context, ref, backend, choice, installs[backend.id]),
+    ];
+    final otherRows = [
+      for (final backend in shown)
+        if (!isPrimaryAgentId(backend.id)) _backendRow(context, ref, backend, choice, installs[backend.id]),
+    ];
 
     return SheetGroup(
       title: title ? l10n.agentBackendGroup : null,
       margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
       children: [
+        ...primaryRows,
         if (showNativeDsh)
           _row(
             context,
@@ -91,7 +102,7 @@ class AgentBackendSection extends ConsumerWidget {
             onTap: () => _open(context, AgentCustomAgentsPage.route()),
           ),
         ],
-        for (final backend in shown) _backendRow(context, ref, backend, choice, installs[backend.id]),
+        ...otherRows,
         if (backends.isNotEmpty || snapshot.hasError)
           SettingsTile(
             key: const ValueKey('agent-backend-manage-tile'),

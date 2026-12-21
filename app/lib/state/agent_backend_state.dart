@@ -19,6 +19,7 @@ import 'attachments.dart' show DraftAttachment, withUploadedFiles;
 import 'chat_state.dart' show PendingPrompt, SendMode;
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'primary_agent.dart';
 import 'sessions_state.dart';
 import 'workspaces_state.dart';
 
@@ -84,13 +85,9 @@ class StartupAgentController extends Notifier<String?> {
       if (clean == null && ref.mounted) {
         final active = ref.read(agentBackendChoiceProvider);
         final choiceKey = AgentBackendChoiceController.keyFor(ref.read(activeHostProvider));
-        if (active == null) {
-          AgentBackendChoiceController._initialChoices.remove(choiceKey);
-          await prefs.remove(choiceKey);
-        } else {
-          AgentBackendChoiceController._initialChoices[choiceKey] = active;
-          await prefs.setString(choiceKey, active);
-        }
+        final stored = active ?? dshStartupAgentId;
+        AgentBackendChoiceController._initialChoices[choiceKey] = stored;
+        await prefs.setString(choiceKey, stored);
       }
     } catch (_) {}
   }
@@ -114,8 +111,26 @@ class AgentBackendChoiceController extends Notifier<String?> {
   static final Map<String, String> _initialStartups = {};
 
   /// Resolves the engine to enter on launch from per-host startup and last-used prefs.
+  @visibleForTesting
   static String? resolveInitialChoice({required String? startup, required String? lastUsed}) =>
-      startup == dshStartupAgentId ? null : (startup ?? lastUsed);
+      startup == dshStartupAgentId ? null : (startup ?? _normalizeLastUsed(lastUsed));
+
+  @visibleForTesting
+  static String? _normalizeLastUsed(String? stored) =>
+      (stored == null || stored.isEmpty || stored == dshStartupAgentId) ? null : stored;
+
+  /// The launch engine: an explicit startup or last-used choice always wins;
+  /// an untouched host enters the primary agent once it is installed.
+  @visibleForTesting
+  static String? _initialEngine({
+    required String? startup,
+    required String? lastUsed,
+    required bool primaryInstalled,
+  }) {
+    if (startup != null && startup.isNotEmpty) return resolveInitialChoice(startup: startup, lastUsed: lastUsed);
+    if (lastUsed != null && lastUsed.isNotEmpty) return resolveInitialChoice(startup: null, lastUsed: lastUsed);
+    return primaryInstalled ? primaryAgentId : null;
+  }
 
   /// Preloads the startup host's startup/last-used preferences before `runApp()`
   /// so frame 1 enters the chosen engine directly without flashing DSH.
@@ -136,7 +151,12 @@ class AgentBackendChoiceController extends Notifier<String?> {
         final startup = prefs.getString(startupKey);
         final choice = prefs.getString(choiceKey);
         if (startup != null && startup.isNotEmpty) _initialStartups[startupKey] = startup;
-        if (choice != null && choice.isNotEmpty) _initialChoices[choiceKey] = choice;
+        final resolved = _initialEngine(
+          startup: startup,
+          lastUsed: choice,
+          primaryInstalled: primaryAgentKnown(prefs, host),
+        );
+        if (resolved != null) _initialChoices[choiceKey] = resolved;
       }
     } catch (_) {}
   }
@@ -162,39 +182,33 @@ class AgentBackendChoiceController extends Notifier<String?> {
     if (_preloadedHosts.contains(host)) {
       final lastUsed = _initialChoices[key];
       final startup = applyStartup ? _initialStartups[startupKey] : null;
-      final resolved = applyStartup ? resolveInitialChoice(startup: startup, lastUsed: lastUsed) : lastUsed;
-      if (startup != null && resolved != lastUsed) {
+      final resolved = applyStartup ? resolveInitialChoice(startup: startup, lastUsed: lastUsed) : _normalizeLastUsed(lastUsed);
+      if (startup != null && resolved != _normalizeLastUsed(lastUsed)) {
         unawaited(_persistLastUsed(key, resolved));
       }
       return resolved;
     }
-    unawaited(_load(key, startupKey, applyStartup, ++_seq));
+    unawaited(_load(key, startupKey, applyStartup, host, ++_seq));
     return null;
   }
 
   Future<void> _persistLastUsed(String key, String? backendId) async {
-    if (backendId == null) {
-      _initialChoices.remove(key);
-    } else {
-      _initialChoices[key] = backendId;
-    }
+    final stored = backendId ?? dshStartupAgentId;
+    _initialChoices[key] = stored;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      backendId == null ? await prefs.remove(key) : await prefs.setString(key, backendId);
+      await (await SharedPreferences.getInstance()).setString(key, stored);
     } catch (_) {}
   }
 
-  Future<void> _load(String key, String startupKey, bool applyStartup, int seq) async {
+  Future<void> _load(String key, String startupKey, bool applyStartup, HostRef host, int seq) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final lastUsed = prefs.getString(key);
-      final cleanLast = (lastUsed == null || lastUsed.isEmpty) ? null : lastUsed;
       final rawStartup = applyStartup ? prefs.getString(startupKey) : null;
-      final cleanStartup = (rawStartup == null || rawStartup.isEmpty) ? null : rawStartup;
       final resolved = applyStartup
-          ? resolveInitialChoice(startup: cleanStartup, lastUsed: cleanLast)
-          : cleanLast;
-      if (cleanStartup != null && resolved != cleanLast) {
+          ? _initialEngine(startup: rawStartup, lastUsed: lastUsed, primaryInstalled: primaryAgentKnown(prefs, host))
+          : _normalizeLastUsed(lastUsed);
+      if (applyStartup && rawStartup != null && rawStartup.isNotEmpty && resolved != _normalizeLastUsed(lastUsed)) {
         await _persistLastUsed(key, resolved);
       }
       if (ref.mounted && _key == key && _seq == seq) {
@@ -203,18 +217,30 @@ class AgentBackendChoiceController extends Notifier<String?> {
     } catch (_) {}
   }
 
+  /// Makes the primary agent the active engine after it was installed, unless
+  /// the user already picked a startup engine or a last-used one.
+  Future<void> adoptPrimaryIfUnset() async {
+    if (state != null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final startup = prefs.getString(StartupAgentController.keyFor(ref.read(activeHostProvider)));
+      if (startup != null && startup.isNotEmpty) return;
+      final lastUsed = prefs.getString(_key);
+      if (lastUsed != null && lastUsed.isNotEmpty) return;
+    } catch (_) {
+      return;
+    }
+    await select(primaryAgentId);
+  }
+
   Future<void> select(String? backendId) async {
     ++_seq;
     final key = _key;
     state = backendId;
-    if (backendId == null) {
-      _initialChoices.remove(key);
-    } else {
-      _initialChoices[key] = backendId;
-    }
+    final stored = backendId ?? dshStartupAgentId;
+    _initialChoices[key] = stored;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      backendId == null ? await prefs.remove(key) : await prefs.setString(key, backendId);
+      await (await SharedPreferences.getInstance()).setString(key, stored);
     } catch (_) {}
   }
 }

@@ -16,6 +16,7 @@ import { installPackages, runManager } from './package-install.js';
 const CODEX_VERSION = '0.177.4';
 const PI_VERSION = '1.10.0';
 const PI_ACP_VERSION = '0.0.36';
+const QWEN_VERSION = '0.30.9';
 const MB = 1 << 20;
 
 /** install.sh's Linux platform names. Its musl probes, with the musl loader standing in for `ldd /bin/ls`. */
@@ -41,6 +42,9 @@ export function installationOf(id, module) {
   if (id === 'acp:pi') {
     return { kind: 'npm-global', version: PI_VERSION,
       packages: [{ name: '@earendil-works/pi-coding-agent', version: PI_VERSION }, { name: 'pi-acp', version: PI_ACP_VERSION }] };
+  }
+  if (id === 'acp:qwen') {
+    return { kind: 'npm-global', version: QWEN_VERSION, packages: [{ name: '@qwen-code/qwen-code', version: QWEN_VERSION }] };
   }
   // The release manifest names the version, so there is none to pin.
   if (id === 'acp:agy' && agyRelease.platform) return { kind: 'agy-release', version: 'latest' };

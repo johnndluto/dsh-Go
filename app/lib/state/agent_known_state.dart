@@ -12,9 +12,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'hosts_state.dart';
+import 'primary_agent.dart';
 
 /// The ACP wrapper id that agent-host exposes for DSH when running without a bridge.
 const acpDshBackendId = 'acp:dsh';
+
+String knownAgentsPrefsKey(HostRef host) => 'agent_known.${host.kind.name}.${host.id}';
+
+/// Whether the last detection of [host] recorded the primary agent as installed.
+bool primaryAgentKnown(SharedPreferences prefs, HostRef host) {
+  try {
+    final stored = prefs.getString(knownAgentsPrefsKey(host));
+    if (stored == null) return false;
+    return (jsonDecode(stored) as List).any((row) => (row as Map)['id'] == primaryAgentId);
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Whether the active host offers native DSH web (local/SSH/relay, or a computer
 /// whose active connection includes DSH). Falls back to true while disconnected.
@@ -77,7 +91,7 @@ List<AgentEngineOption> resolveAgentEngineOptions({
     }
   }
   if (others.isEmpty && (hasNativeDsh || acpDsh == null)) return const [];
-  return [
+  return primaryAgentFirst([
     if (!hasNativeDsh && acpDsh != null)
       AgentEngineOption(
         backendId: acpDsh.id,
@@ -94,7 +108,7 @@ List<AgentEngineOption> resolveAgentEngineOptions({
         label: agent.label,
         signInMissing: agent.signInMissing,
       ),
-  ];
+  ], (option) => option.backendId);
 }
 
 @immutable
@@ -117,7 +131,7 @@ class KnownAgent {
 class KnownAgents extends Notifier<List<KnownAgent>> {
   late HostRef _host;
 
-  static String _key(HostRef host) => 'agent_known.${host.kind.name}.${host.id}';
+  static String _key(HostRef host) => knownAgentsPrefsKey(host);
 
   @override
   List<KnownAgent> build() {

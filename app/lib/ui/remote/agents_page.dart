@@ -37,6 +37,7 @@ import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/model_channels_state.dart';
+import '../../state/primary_agent.dart';
 import '../bots/bots_page.dart' show BotTag;
 import '../chat/agent/agent_mark.dart';
 import '../common/app_sheet.dart';
@@ -146,16 +147,16 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     final hasNativeDsh = ref.watch(activeHostHasNativeDshProvider);
     final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
     final showNativeDsh = hasNativeDsh || !acpDshInstalled;
-    final visibleBackends = [
+    final visibleBackends = primaryAgentFirst([
       for (final b in backends)
         if (!showNativeDsh || b.id != acpDshBackendId) b,
-    ];
-    // The host sheet's split: the native adapters and agy first, other ACP
-    // agents with them once installed or detected on disk.
-    final main = [
+    ], (b) => b.id);
+    // The host sheet's split: the primary agent, the native adapters and agy
+    // first, other ACP agents with them once installed or detected on disk.
+    final main = primaryAgentFirst([
       for (final b in visibleBackends)
-        if (!b.acp || b.id == 'acp:agy' || b.installed || b.cliFound || b.id == choice) b,
-    ];
+        if (!b.acp || b.id == 'acp:agy' || b.id == primaryAgentId || b.installed || b.cliFound || b.id == choice) b,
+    ], (b) => b.id);
     final more = [
       for (final b in visibleBackends)
         if (!main.contains(b)) b,
@@ -472,7 +473,7 @@ Future<void> showStartupAgentSheet(BuildContext context, WidgetRef ref) async {
   if (current != null && current != dshStartupAgentId && !byId.containsKey(current)) {
     byId[current] = (id: current, label: current, subtitle: l10n.agentStartupUnavailable, tone: StatusTone.warn);
   }
-  final options = byId.values.toList();
+  final options = primaryAgentFirst(byId.values, (o) => o.id);
 
   Widget choiceRow({
     required BuildContext sheet,

@@ -2,6 +2,8 @@
 // so an install outlives the sheet or page that started it (agy is a 100 MB
 // download) and every surface listing the agent shows the same progress.
 
+import 'dart:async';
+
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +11,7 @@ import '../l10n/l10n.dart';
 import 'agent_backend_state.dart';
 import 'agent_settings_state.dart';
 import 'hosts_state.dart';
+import 'primary_agent.dart';
 
 /// By backend id: the installer's latest line, '' before its first.
 class AgentInstalls extends Notifier<Map<String, String>> {
@@ -47,7 +50,12 @@ class AgentInstalls extends Notifier<Map<String, String>> {
       };
     }
     put(null);
-    if (identical(host, _host)) ref.read(agentBackendsRefreshProvider.notifier).refresh();
+    if (identical(host, _host)) {
+      ref.read(agentBackendsRefreshProvider.notifier).refresh();
+      if (failure == null && isPrimaryAgentId(backend.id)) {
+        unawaited(ref.read(agentBackendChoiceProvider.notifier).adoptPrimaryIfUnset());
+      }
+    }
     return failure;
   }
 }
