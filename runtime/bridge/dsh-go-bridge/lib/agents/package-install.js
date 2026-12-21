@@ -1,7 +1,6 @@
 // Package-manager processes shared by local SDK and global CLI installation.
 import { execFile, spawn } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { dedupePathEntries, injectNodeDir, pathKeyOf, splitPathEnv } from './cli-env.js';
@@ -20,26 +19,7 @@ export function managerCommand(name, { env = process.env } = {}) {
   const entryAt = directory => entries.map(entry => join(directory, 'node_modules', name, 'bin', entry)).find(existsSync);
   const bundled = entryAt(join(bin, '..', 'lib')) ?? entryAt(bin);
   if (bundled) return { name, file: process.execPath, args: [bundled] };
-  const rawPath = env[pathKeyOf(env)] ?? '';
-  const pathDirs = splitPathEnv(rawPath);
-  const home = homedir();
-  const fallbackDirs = rawPath === '' ? [] : (process.platform === 'win32'
-    ? [
-      env.APPDATA && join(env.APPDATA, 'npm'),
-      env.PNPM_HOME,
-      env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'pnpm'),
-      env.VOLTA_HOME && join(env.VOLTA_HOME, 'bin'),
-      join(home, '.volta', 'bin'),
-      'C:\\Program Files\\nodejs',
-    ]
-    : [
-      join(home, '.local', 'share', 'pnpm'),
-      join(home, 'Library', 'pnpm'),
-      join(home, '.volta', 'bin'),
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-    ]).filter(Boolean);
-  for (const directory of dedupePathEntries([...pathDirs, ...fallbackDirs])) {
+  for (const directory of dedupePathEntries(splitPathEnv(env[pathKeyOf(env)] ?? ''))) {
     for (const suffix of process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']) {
       const file = join(directory, `${name}${suffix}`);
       try {
